@@ -1121,8 +1121,41 @@ def test_final_unanswered_caller_request_remains_unobserved_instead_of_a_failure
     turns = compute_turn_interaction_metrics(ticks, timeline)
 
     assert metrics["response_rate"] is None
+    assert metrics["interruption_rate"] == 0.0
     assert metrics["counts"]["no_response_count"] == 0
     assert turns[-1]["audio"]["response_outcome"] == "unobserved"
+
+
+@pytest.mark.parametrize("duration_ms, expected_response_rate", [(5_999, 1.0), (6_000, 0.5)])
+def test_interruption_rate_ignores_trailing_silence(duration_ms: int, expected_response_rate: float) -> None:
+    timeline = Timeline()
+    timeline.add_audio("user", 0, 200, True)
+    timeline.add_audio("assistant", 300, 500, True)
+    timeline.add_audio("user", 800, 1_000, True)
+    timeline.add_audio("assistant", 850, 950, True)
+    ticks = build_ticks(timeline, 20, 24_000, duration_ms=duration_ms)
+
+    metrics = compute_interaction_metrics(ticks, tick_ms=20, timeline=timeline)
+
+    assert metrics["response_rate"] == expected_response_rate
+    assert metrics["counts"]["response_eligible_count"] == 2
+    assert metrics["counts"]["agent_interrupts_count"] == 1
+    assert metrics["interruption_rate"] == 0.5
+
+
+def test_interruption_rate_excludes_turns_where_the_assistant_is_still_speaking() -> None:
+    timeline = Timeline()
+    timeline.add_audio("user", 0, 200, True)
+    timeline.add_audio("assistant", 300, 500, True)
+    timeline.add_audio("user", 800, 1_000, True)
+    timeline.add_audio("assistant", 850, 1_100, True)
+    ticks = build_ticks(timeline, 20, 24_000, duration_ms=1_200)
+
+    metrics = compute_interaction_metrics(ticks, tick_ms=20, timeline=timeline)
+
+    assert metrics["response_exclusion_reasons"] == {"assistant_active_at_request_end": 1}
+    assert metrics["counts"]["agent_interrupts_count"] == 0
+    assert metrics["interruption_rate"] == 0.0
 
 
 @pytest.mark.parametrize("tick_ms", [20, 200])
